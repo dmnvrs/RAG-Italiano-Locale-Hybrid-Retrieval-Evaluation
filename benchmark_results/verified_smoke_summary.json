@@ -1,0 +1,47 @@
+{
+  "verification_date": "2026-07-21",
+  "dataset": {
+    "type": "synthetic",
+    "profile": "smoke",
+    "documents": 36,
+    "sections_per_document": 15,
+    "questions": 84,
+    "chunks": 1223,
+    "categories": {
+      "exact": 36,
+      "semantic": 36,
+      "multi_document": 12
+    }
+  },
+  "integrity": {
+    "status": "ok",
+    "embeddings": 1223,
+    "collection_records": 1223,
+    "embedding_model": "intfloat/multilingual-e5-base",
+    "embedding_model_revision": "d128750597153bb5987e10b1c3493a34e5a4502a",
+    "embedding_dimension": 768,
+    "corpus_fingerprint": "2ca8b75b14596e7a56b3b0c402c865e104d65516c9b48b761e8e1dcc3467b6e4"
+  },
+  "retrieval": {
+    "candidate_k": 50,
+    "strategy": "adaptive",
+    "hit_at_1": 0.7380952380952381,
+    "recall_at_5": 0.8333333333333334,
+    "mrr": 0.7860577258372682,
+    "map": 0.7860577258372682,
+    "ndcg_at_5": 0.7880063817287655,
+    "semantic_vector_recall_at_5": 0.6111111111111112
+  },
+  "reranker": {
+    "model": "cross-encoder/mmarco-mMiniLMv2-L12-H384-v1",
+    "model_revision": "1427fd652930e4ba29e8149678df786c240d8825",
+    "enabled_by_default": false,
+    "recall_at_5_before": 0.8333333333333334,
+    "recall_at_5_after": 0.8134920634920636,
+    "mrr_before": 0.7860577258372682,
+    "mrr_after": 0.7277133023631625,
+    "ndcg_at_5_before": 0.7880063817287655,
+    "ndcg_at_5_after": 0.730356359847526
+  },
+  "scope_note": "I risultati appartengono a dati sintetici e non garantiscono le prestazioni su corpus reali."
+}

@@ -1,0 +1,6 @@
+# Dipendenze complete. Per usare le versioni già verificate insieme:
+# python -m pip install -r requirements.txt -c constraints-tested.txt
+numpy>=1.26,<2
+sentence-transformers>=5.6,<6
+chromadb>=1.5,<2
+ollama>=0.6,<1
