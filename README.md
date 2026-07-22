@@ -1,175 +1,287 @@
-# RAG italiano locale — versione verificata
+# RAG italiano locale
 
-Prototipo generico, modulare e commentato per interrogare documenti TXT in
-italiano. L'intera pipeline viene eseguita localmente e dispone di retrieval
-vettoriale, ricerca lessicale, fusione delle classifiche, reranking opzionale e
-generazione con un LLM.
+> Pipeline RAG modulare e interamente locale per interrogare documenti italiani con ricerca vettoriale, BM25, RRF, citazioni e benchmark riproducibili.
 
-Il corpus finanziario prodotto dal generatore è esclusivamente un dataset
-sintetico di test. Il software RAG non è legato a un settore specifico.
+## Panoramica
 
-## Pipeline reale
+Il progetto trasforma una raccolta di file `.txt` in un assistente documentale capace di:
+
+- recuperare passaggi semanticamente pertinenti anche in presenza di parafrasi;
+- riconoscere codici, sigle, numeri e riferimenti esatti;
+- generare risposte in italiano tramite un modello locale;
+- citare il file e il chunk utilizzati;
+- confrontare vector search, BM25, RRF e routing adattivo;
+- verificare che chunk, embedding e indice appartengano allo stesso corpus.
+
+Il software è generico. I documenti finanziari prodotti dal benchmark sono esclusivamente dati sintetici di test.
+
+## Stato del progetto
+
+| Componente | Stato |
+|---|---|
+| Ingestione TXT UTF-8 | Verificata |
+| Normalizzazione Unicode NFC | Verificata |
+| Chunking con overlap e offset | Verificato |
+| Embedding multilingue E5 | Verificati |
+| ChromaDB con indice HNSW | Verificato |
+| BM25 | Verificato |
+| Weighted RRF e routing adattivo | Verificati |
+| Generazione locale con Gemma 3 | Verificata |
+| Citazioni `file + chunk_id` | Verificate |
+| Test automatici | 60 superati |
+| PDF, Word e OCR | Sviluppo futuro |
+
+## Indice
+
+- [Come funziona](#come-funziona)
+- [Tecnologie utilizzate](#tecnologie-utilizzate)
+- [Quick start](#quick-start)
+- [Esempio completo](#esempio-completo)
+- [Benchmark](#benchmark)
+- [Risultati verificati](#risultati-verificati)
+- [Organizzazione del progetto](#organizzazione-del-progetto)
+- [Comandi disponibili](#comandi-disponibili)
+- [Configurazione](#configurazione)
+- [Limiti e sviluppi futuri](#limiti-e-sviluppi-futuri)
+
+## Come funziona
 
 ```text
-TXT UTF-8
-  → Unicode NFC
-  → chunk con overlap, fonte, offset e contesto del documento
-  → router della domanda
-      ├→ domanda descrittiva → multilingual-e5-base → ChromaDB / HNSW
-      └→ domanda con codice  → HNSW + BM25 → Weighted RRF + exact-match boost
-                                                        ↓
-                                      cross-encoder opzionale, solo se validato
-                                                        ↓
-                                                   top-k chunk
-                                                        ↓
-                                           Gemma 3 tramite Ollama
-                                                        ↓
-                                             risposta con citazioni
+File TXT UTF-8
+    ↓
+Normalizzazione Unicode NFC
+    ↓
+Chunk con overlap, offset, fonte e contesto documentale
+    ↓
+Embedding multilingual-e5-base
+    ↓
+ChromaDB / HNSW
+    ↓
+Routing della domanda
+    ├── query descrittiva → ricerca vettoriale
+    └── query con codice  → vector + BM25 + Weighted RRF + exact-match boost
+    ↓
+Top-k chunk
+    ↓
+Cross-encoder opzionale, soltanto se validato
+    ↓
+Gemma 3 tramite Ollama
+    ↓
+Risposta in italiano con citazioni
 ```
 
-- **multilingual-e5-base** trasforma domanda e chunk in vettori da 768
-  dimensioni. Usa correttamente i prefissi `query:` e `passage:`. La revisione
-  predefinita del modello è bloccata al commit verificato.
-- **Contestualizzazione tramite estratto iniziale** concatena un breve estratto
-  del documento al chunk prima dell'encoding. Il vettore rappresenta quindi
-  testo locale e contesto documentale; il testo originale resta intatto per
-  risposta e citazioni.
-- **ChromaDB/HNSW** recupera rapidamente i vettori semanticamente vicini.
-- **BM25** trova sigle, codici, numeri e parole esatte.
-- **Router** riconosce le domande con identificativi. La baseline verificata usa
-  HNSW + BM25 + Weighted RRF per tali domande e il solo ramo vettoriale per le
-  domande descrittive. Queste regole sono configurazioni iniziali, non pesi
-  universali: vanno rivalutate sui documenti reali annotati.
-- **RRF** combina le posizioni delle due classifiche quando entrambi i rami sono
-  attivi, senza sommare punteggi nativi incompatibili.
-- **Cross-encoder** può leggere congiuntamente domanda e ciascun candidato e
-  riordinarli. Non viene attivato per impostazione predefinita: va mantenuto
-  soltanto se migliora un test separato. Anche la revisione predefinita è
-  bloccata al commit verificato.
-- **Ollama/Gemma 3** è istruito a generare la risposta finale usando soltanto il
-  contesto recuperato. La faithfulness deve comunque essere misurata: un prompt
-  non costituisce una garanzia matematica.
+### Esempio di routing
 
-## Installazione pulita da zero
+Domanda descrittiva:
 
-È raccomandato Python 3.11. Non usare l'ambiente globale Anaconda.
+```text
+Come viene gestita una richiesta incompleta?
+```
+
+Il sistema privilegia la ricerca vettoriale, utile per sinonimi e parafrasi.
+
+Domanda con identificativo:
+
+```text
+Qual è la soglia prevista dalla procedura PR-001-2027?
+```
+
+Il sistema combina HNSW e BM25 tramite Weighted RRF e assegna priorità ai chunk che contengono realmente il codice richiesto.
+
+## Tecnologie utilizzate
+
+| Tecnologia | Ruolo |
+|---|---|
+| Python 3.11 | Orchestrazione e implementazione modulare |
+| `multilingual-e5-base` | Embedding multilingue da 768 dimensioni |
+| ChromaDB | Database vettoriale locale |
+| HNSW | Ricerca approssimata dei vettori più vicini |
+| BM25 | Ricerca lessicale di termini, codici e numeri |
+| Reciprocal Rank Fusion | Fusione delle classifiche vector e BM25 |
+| Cross-encoder | Reranking sperimentale dei candidati |
+| Ollama | Esecuzione locale del modello generativo |
+| Gemma 3 4B | Generazione della risposta in italiano |
+| JSONL | Persistenza progressiva di chunk ed embedding |
+| SHA-256 | Verifica di coerenza degli artefatti |
+| `unittest` | Test automatici deterministici |
+
+Le revisioni predefinite di E5 e del cross-encoder sono bloccate ai commit verificati, evitando cambiamenti silenziosi dei modelli.
+
+## Quick start
+
+### 1. Creare l’ambiente virtuale
+
+È raccomandato Python 3.11. Non utilizzare l’ambiente globale Anaconda.
 
 ```bash
-cd /percorso/della/cartella/rag_italiano
+cd /percorso/del/progetto
 python3.11 -m venv .venv
 source .venv/bin/activate
 python -m pip install --upgrade pip setuptools wheel
 python -m pip install -r requirements.txt -c constraints-tested.txt
+```
+
+Verificare l’installazione:
+
+```bash
 python check_environment.py
+python -m pip check
 python -m unittest discover -s tests -v
 ```
 
-`check_environment.py` deve confermare la `.venv` e tutti gli import. Se il
-comando `python3.11` non esiste, installare prima Python 3.11 con il metodo
-previsto dal proprio sistema operativo.
+Risultato atteso:
 
-In Visual Studio Code:
+```text
+Ran 60 tests
+OK
+```
 
-1. aprire la cartella del progetto;
-2. aprire la palette dei comandi;
-3. scegliere **Python: Select Interpreter**;
-4. selezionare `.venv/bin/python`;
-5. aprire un nuovo terminale integrato e rieseguire `python check_environment.py`.
+### 2. Preparare Ollama
 
-Per la generazione:
+Ollama deve essere installato separatamente. Il pacchetto Python `ollama` è soltanto il client.
 
-1. installare separatamente l'applicazione Ollama per il proprio sistema;
-2. in un secondo terminale, avviare il servizio e scaricare Gemma 3:
+In un secondo terminale:
 
 ```bash
 ollama serve
 ollama pull gemma3:4b
 ```
 
-Il pacchetto Python `ollama` incluso in `requirements.txt` è soltanto il client:
-non installa il programma Ollama né il modello Gemma. Su macOS l'applicazione
-Ollama può avere già avviato il servizio; in tal caso `ollama serve` non è
-necessario. E5 e il cross-encoder vengono scaricati alla prima esecuzione e poi
-letti dalla cache locale.
+Su macOS l’applicazione Ollama potrebbe avere già avviato il servizio. In tal caso `ollama serve` non è necessario.
 
-## Uso sui propri file TXT
+### 3. Indicizzare i documenti
 
-Inserire i documenti UTF-8 dentro `data/`, anche in sottocartelle. Poi eseguire
-un comando alla volta:
+Inserire i file `.txt` UTF-8 dentro `data/`, anche in sottocartelle, quindi eseguire:
 
 ```bash
 python main.py
 python embed_chunks.py
 python index_chroma.py
-python search_adaptive.py "Scrivere qui una domanda"
-python ask_adaptive.py "Scrivere qui una domanda" --show-context
 ```
 
-Il reranker si abilita con `--rerank` soltanto dopo che
-`evaluate_reranker.py` ne ha dimostrato il beneficio sul proprio test set:
-
-```bash
-python ask_adaptive.py "Scrivere qui una domanda" --rerank --show-context
-```
-
-I file prodotti sono:
+La pipeline produce:
 
 ```text
 data/*.txt
-  → output/chunks.jsonl
-  → output/embeddings.jsonl
-  → chroma_db/
+    ↓
+output/chunks.jsonl
+    ↓
+output/embeddings.jsonl
+    ↓
+chroma_db/
 ```
 
-`index_chroma.py` ricrea sempre la collection: non può lasciare record vecchi
-appartenenti a un corpus precedente. Le ricerche ibride controllano inoltre
-conteggio, modello e impronta del corpus prima di partire.
-
-Parametri iniziali modificabili:
+### 4. Fare una domanda
 
 ```bash
-python main.py \
-  --input-dir data \
-  --output output/chunks.jsonl \
-  --chunk-size 700 \
-  --chunk-overlap 100 \
-  --document-context-chars 1200
+python ask_adaptive.py "Quali documenti servono per aprire un conto?"
 ```
 
-L'estratto documentale può migliorare il recupero di sezioni profonde, come nel
-benchmark sintetico verificato, ma aumenta il tempo necessario per generare gli
-embedding. Può essere ridotto o disabilitato con
-`--document-context-chars 0`; il valore corretto va misurato sui documenti
-reali.
+Per visualizzare anche il contesto passato a Gemma:
 
-## Benchmark isolato e riproducibile
+```bash
+python ask_adaptive.py \
+  "Quali documenti servono per aprire un conto?" \
+  --show-context
+```
 
-Ogni prova usa una cartella indipendente:
+## Esempio completo
+
+Documento `data/conti.txt`:
 
 ```text
-artifacts/<nome_prova>/
+Per aprire un conto corrente il cliente presenta un documento di identità
+valido e il codice fiscale.
 ```
 
-Questo impedisce di valutare, per esempio, domande `brutal` contro un indice
-`standard`. Il controllo obbligatorio confronta:
+Domanda:
 
-- ID e numero dei chunk;
-- ID e numero degli embedding;
-- fonti citate dalle domande;
-- modello e dimensione dei vettori;
-- record presenti in ChromaDB;
-- impronta SHA-256 del corpus.
+```bash
+python ask_adaptive.py "Quali documenti servono per aprire un conto?"
+```
 
-### Prova completa in un comando
+Esempio di risposta:
+
+```text
+Per aprire un conto corrente sono necessari un documento di identità valido e
+il codice fiscale [conti.txt, doc_35eb43ef8fb9_chunk_0000].
+```
+
+La citazione identifica esattamente il file e il passaggio utilizzati.
+
+## Dati conservati per ogni chunk
+
+```json
+{
+  "chunk_id": "doc_35eb43ef8fb9_chunk_0000",
+  "document_id": "doc_35eb43ef8fb9",
+  "source": "conti.txt",
+  "chunk_index": 0,
+  "start_char": 0,
+  "end_char": 439,
+  "text": "...",
+  "document_context": "..."
+}
+```
+
+Gli offset sono coerenti con il testo salvato:
+
+```python
+documento[start_char:end_char] == chunk_text
+```
+
+## Benchmark
+
+Il benchmark genera un corpus sintetico e valuta automaticamente tutte le fasi della pipeline in una cartella isolata.
+
+### Test completo
 
 ```bash
 python run_benchmark.py all \
   --profile smoke \
-  --run-name smoke_01 \
+  --run-name report_smoke_01 \
   --reset
 ```
 
-### Stessa prova, una fase alla volta
+Fasi eseguite:
+
+```text
+generate → chunk → embed → index → verify → evaluate → tune → rerank
+```
+
+Artefatti prodotti:
+
+```text
+artifacts/report_smoke_01/
+├── data/
+├── questions.json
+├── generation_manifest.json
+├── chunks.jsonl
+├── embeddings.jsonl
+├── chroma_db/
+├── integrity_report.json
+├── retrieval_report.json
+├── retrieval_config.json
+└── reranker_report.json
+```
+
+### Profili disponibili
+
+| Profilo | Documenti | Sezioni per documento | Query |
+|---|---:|---:|---:|
+| `smoke` | 36 | 15 | 84 |
+| `standard` | 120 | 60 | 252 |
+| `brutal` | 500 | 100 | 1.012 |
+
+Nel profilo `smoke`, le 84 query sono suddivise in:
+
+- 36 query esatte;
+- 36 query semantiche;
+- 12 query multi-documento.
+
+Con la configurazione verificata vengono prodotti 1.223 chunk.
+
+### Esecuzione per singola fase
 
 ```bash
 python run_benchmark.py generate --profile smoke --run-name smoke_01 --reset
@@ -182,111 +294,184 @@ python run_benchmark.py tune     --profile smoke --run-name smoke_01
 python run_benchmark.py rerank   --profile smoke --run-name smoke_01
 ```
 
-Dopo che i modelli sono nella cache, si può aggiungere `--offline` a ogni
-comando per impedire qualsiasi download.
+Dopo il primo download dei modelli è possibile aggiungere `--offline`.
 
-| Profilo | Documenti | Sezioni/documento | Domande |
-|---|---:|---:|---:|
-| `smoke` | 36 | 15 | 84 |
-| `standard` | 120 | 60 | 252 |
-| `brutal` | 500 | 100 | 1.012 |
+## Risultati verificati
 
-Esempio brutale:
+Risultati del retriever adattivo sul benchmark sintetico `smoke`:
 
-```bash
-python run_benchmark.py all \
-  --profile brutal \
-  --run-name brutal_01 \
-  --candidate-k 100 \
-  --reset
-```
+| Metrica | Valore |
+|---|---:|
+| Hit@1 | 0,738 |
+| Recall@5 | 0,833 |
+| MRR | 0,786 |
+| MAP | 0,786 |
+| nDCG@5 | 0,788 |
+| Hit@50 | 0,988 |
 
-Il profilo `brutal` può superare centomila chunk, produrre diversi gigabyte di
-artefatti e richiedere ore su CPU. Embedding e indicizzazione sono eseguiti in
-streaming per non materializzare tutti i vettori in RAM; BM25 deve comunque
-caricare il testo dei chunk, mentre il reranker valuta molte coppie
-domanda–passaggio ed è la fase più lenta.
+Questi risultati indicano che:
+
+- una fonte pertinente compare al primo posto nel 73,8% delle query;
+- viene recuperato mediamente l’83,3% delle fonti attese entro i primi cinque risultati;
+- almeno una fonte pertinente compare nei primi 50 candidati nel 98,8% dei casi.
+
+> I risultati provengono da dati sintetici e non garantiscono prestazioni equivalenti su documenti reali.
+
+I dettagli completi sono disponibili in:
+
+- [`VERIFICATION.md`](VERIFICATION.md);
+- [`benchmark_results/verified_smoke_summary.json`](benchmark_results/verified_smoke_summary.json).
 
 ## Metriche disponibili
 
-`evaluate_retrieval.py` calcola per vector, BM25, RRF e routing adattivo:
+`evaluate_retrieval.py` calcola:
 
 - Hit@k;
 - Precision@k, Recall@k e F1@k;
-- MRR;
-- Average Precision e MAP al cutoff dei candidati;
+- Mean Reciprocal Rank;
+- Average Precision e MAP;
 - nDCG@k;
-- risultati per categoria;
-- latenza media, p50, p95 e throughput;
-- tempi delle singole componenti e tempi end-to-end.
+- risultati separati per categoria;
+- latenza media, p50 e p95;
+- throughput e tempi end-to-end.
 
-Le metriche documentali contano una fonte rilevante una sola volta, ma i chunk
-duplicati continuano a occupare la loro posizione reale: un risultato al rango
-6 non viene promosso artificialmente entro il cutoff 5.
-`evaluate_reranker.py` confronta invece la classifica prima e dopo il
-cross-encoder, contando miglioramenti e peggioramenti di rango.
+Una fonte rilevante viene contata una sola volta, ma i chunk duplicati continuano a occupare la loro posizione reale. Un risultato al rango 6 non può quindi essere promosso artificialmente entro il cutoff 5.
 
-Il tuning seleziona automaticamente pesi e parametri RRF su domande annotate.
-Non addestra E5, il cross-encoder o Gemma: è ottimizzazione degli
-iperparametri di retrieval. Con i documenti reali richiede quindi un dataset di
-domande con fonti attese; dai soli TXT non è possibile sapere automaticamente
-quale risposta sia corretta.
+## Organizzazione del progetto
 
-Nel comando `run_benchmark.py all`, tuning e valutazione del reranker sono due
-esperimenti distinti: il tuning salva `retrieval_config.json`, mentre il report
-del reranker misura la strategia adattiva indicata sopra. Per valutare
-esplicitamente il reranker sulla configurazione appresa si può eseguire:
-
-```bash
-python evaluate_reranker.py \
-  --retriever tuned \
-  --questions artifacts/smoke_01/questions.json \
-  --chunks artifacts/smoke_01/chunks.jsonl \
-  --database artifacts/smoke_01/chroma_db \
-  --collection rag_smoke_01 \
-  --config artifacts/smoke_01/retrieval_config.json \
-  --allow-unreviewed \
-  --output artifacts/smoke_01/reranker_tuned_report.json
+```text
+rag_italiano/
+├── data/                    # File TXT di esempio o dell’utente
+├── src/                     # Logica interna riutilizzabile
+├── tests/                   # 60 test automatici
+├── benchmark_results/       # Sintesi dei risultati verificati
+├── .github/workflows/       # Test automatici su GitHub
+├── main.py                  # Ingestione e chunking
+├── embed_chunks.py          # Generazione degli embedding
+├── index_chroma.py          # Creazione dell’indice vettoriale
+├── ask_adaptive.py          # Comando RAG consigliato
+├── run_benchmark.py         # Benchmark completo
+├── README.md
+├── VERIFICATION.md
+├── requirements.txt
+└── constraints-tested.txt
 ```
 
-## Organizzazione dei file
+I file nella radice sono comandi eseguibili. La relativa implementazione è separata nei moduli di `src/`.
 
-File essenziali per l'uso normale:
+## Comandi disponibili
 
-- `main.py`: caricamento e chunking;
-- `embed_chunks.py`: embedding E5 in streaming;
-- `index_chroma.py`: indice HNSW pulito;
-- `ask_adaptive.py`: pipeline finale, con `--rerank` opzionale;
-- `src/`: implementazione modulare riutilizzabile.
+### Uso normale
 
-File per test e ricerca sperimentale:
+| File | Funzione |
+|---|---|
+| `main.py` | Legge e suddivide i documenti |
+| `embed_chunks.py` | Crea gli embedding E5 in streaming |
+| `index_chroma.py` | Ricrea la collection Chroma/HNSW |
+| `ask_adaptive.py` | Esegue retrieval e generazione finale |
 
-- `run_benchmark.py`: orchestration isolata del benchmark;
-- `verify_artifacts.py`: controllo di integrità;
-- `evaluate_retrieval.py`: tutte le metriche dei retriever;
-- `tune_retrieval.py`: tuning senza sovrapposizione di fonti;
-- `evaluate_reranker.py`: valutazione del cross-encoder;
-- `search_*.py` e `ask_*.py`: baseline utili per confrontare le singole fasi;
-- `tests/`: test deterministici senza download di modelli.
+### Benchmark e valutazione
 
-I file nella radice sono comandi; `src/` contiene la logica. Questa separazione
-mantiene il codice testabile senza trasformarlo in un unico file monolitico.
+| File | Funzione |
+|---|---|
+| `run_benchmark.py` | Orchestra tutte le fasi |
+| `generate_stress_data.py` | Genera corpus e query sintetici |
+| `verify_artifacts.py` | Verifica la coerenza degli artefatti |
+| `evaluate_retrieval.py` | Calcola le metriche dei retriever |
+| `tune_retrieval.py` | Ottimizza i parametri di retrieval |
+| `evaluate_reranker.py` | Confronta prima e dopo il reranking |
+| `generate_eval_set.py` | Genera domande candidate da revisionare |
 
-## Limiti e passaggio a documenti reali
+### Baseline diagnostiche
 
-Il software è stato verificato, ma nessun RAG può garantire il 100% di
-accuratezza su documenti non ancora osservati. Il benchmark sintetico dimostra
-coerenza della pipeline e consente confronti riproducibili; non sostituisce un
-test set umano sul dominio reale.
+| File | Pipeline |
+|---|---|
+| `search.py` | Solo vector search |
+| `search_bm25.py` | Solo BM25 |
+| `search_hybrid.py` | Vector + BM25 + RRF |
+| `search_adaptive.py` | Routing adattivo |
+| `search_tuned.py` | Configurazione prodotta dal tuning |
+| `search_reranked.py` | Retrieval configurato + cross-encoder |
+| `ask.py` | Vector search + Gemma |
+| `ask_hybrid.py` | Hybrid retrieval + Gemma |
+| `ask_tuned.py` | Retrieval configurato + Gemma |
+| `ask_reranked.py` | Retrieval + reranker + Gemma |
 
-Per una versione finale saranno necessari, in base al progetto:
+Per l’uso quotidiano è sufficiente ricordare:
 
-1. conversione di PDF, Word e HTML in testo strutturato;
+```text
+main.py → embed_chunks.py → index_chroma.py → ask_adaptive.py
+```
+
+## Configurazione
+
+Parametri iniziali del chunking:
+
+```bash
+python main.py \
+  --input-dir data \
+  --output output/chunks.jsonl \
+  --chunk-size 700 \
+  --chunk-overlap 100 \
+  --document-context-chars 1200
+```
+
+L’estratto documentale può migliorare il recupero di sezioni profonde, ma aumenta il tempo di embedding.
+
+Può essere disabilitato con:
+
+```bash
+python main.py --document-context-chars 0
+```
+
+Il valore corretto deve essere misurato sul corpus reale.
+
+## Controlli di integrità
+
+Prima della valutazione vengono confrontati:
+
+- numero e ID dei chunk;
+- numero e ID degli embedding;
+- fonti annotate nelle query;
+- modello e dimensione dei vettori;
+- record presenti in ChromaDB;
+- impronta SHA-256 del corpus.
+
+La collection viene ricreata durante l’indicizzazione, evitando residui appartenenti a un corpus precedente.
+
+## Visual Studio Code
+
+1. Aprire la cartella del progetto.
+2. Aprire la palette dei comandi.
+3. Selezionare **Python: Select Interpreter**.
+4. Scegliere `.venv/bin/python`.
+5. Aprire un nuovo terminale integrato.
+6. Eseguire `python check_environment.py`.
+
+## Limiti e sviluppi futuri
+
+La pipeline è verificata, ma non può garantire il 100% di accuratezza su documenti non ancora osservati.
+
+Per una versione professionale saranno necessari, in base al caso d’uso:
+
+1. importazione di PDF, Word e HTML;
 2. OCR per scansioni e immagini;
-3. estrazione e verifica di tabelle;
-4. metadati di pagina, sezione, versione e validità;
-5. dataset reale separato per tuning e test finale;
-6. domande non rispondibili e soglie di astensione;
-7. valutazione di correttezza, faithfulness e citazioni della risposta;
-8. autorizzazioni prima del retrieval, logging e audit;
-9. monitoraggio di latenza, RAM, spazio e regressioni nel tempo.
+3. estrazione e verifica delle tabelle;
+4. chunking basato su titoli, sezioni e paragrafi;
+5. metadati di pagina, versione e validità;
+6. dataset reale separato per tuning e test;
+7. domande non rispondibili e soglie di astensione;
+8. valutazione di correttezza, faithfulness e citazioni;
+9. autorizzazioni applicate prima del retrieval;
+10. logging, audit e monitoraggio delle regressioni.
+
+
+---
+
+Questo repository dimostra l’intera catena:
+
+```text
+documenti → vettori → retrieval → contesto → risposta → citazioni → metriche
+```
+
+L’obiettivo non è soltanto produrre una risposta, ma renderne osservabili le fonti, misurare il retrieval e permettere il miglioramento separato di ogni componente.
