@@ -4,7 +4,7 @@
 
 ## Panoramica
 
-Il progetto trasforma una raccolta di file `.txt` in un assistente documentale capace di:
+Il progetto è un assistente documentale che utilizza una raccolta di file `.txt` ed è capace di:
 
 - recuperare passaggi semanticamente pertinenti anche in presenza di parafrasi;
 - riconoscere codici, sigle, numeri e riferimenti esatti;
